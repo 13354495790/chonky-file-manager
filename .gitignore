@@ -1,0 +1,16 @@
+# Dependencies
+node_modules/
+
+# Rust build output
+/target/
+
+# Frontend build output
+frontend/dist/
+
+# Environment / secrets
+.env
+.env.local
+
+# Editor / OS
+.vscode/
+.DS_Store
