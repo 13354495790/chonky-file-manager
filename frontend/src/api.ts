@@ -13,6 +13,11 @@ export type Listing = {
   entries: FileEntry[];
 };
 
+export type Favorite = {
+  path: string;
+  label: string | null;
+};
+
 export class ApiError extends Error {
   status: number;
 

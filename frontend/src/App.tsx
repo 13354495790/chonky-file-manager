@@ -24,6 +24,7 @@ import {
   LoaderCircle,
   LockKeyhole,
   MoreHorizontal,
+  Pencil,
   Plus,
   RefreshCw,
   Search,
@@ -55,6 +56,7 @@ import {
   request,
   setToken,
   type FileEntry,
+  type Favorite,
   type Listing,
 } from './api';
 
@@ -74,6 +76,10 @@ function parentPath(path: string) {
   const parts = path.split('/').filter(Boolean);
   parts.pop();
   return parts.join('/');
+}
+
+function favoriteName(favorite: Favorite) {
+  return favorite.label || favorite.path.split('/').filter(Boolean).at(-1) || 'Home';
 }
 
 function kindFor(entry: FileEntry) {
@@ -108,7 +114,7 @@ function App() {
   const [path, setPath] = useState('');
   const [pathDraft, setPathDraft] = useState('');
   const [listing, setListing] = useState<Listing | null>(null);
-  const [favorites, setFavorites] = useState<string[]>([]);
+  const [favorites, setFavorites] = useState<Favorite[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [view, setView] = useState<ViewMode>('list');
   const [sortKey, setSortKey] = useState<SortKey>('name');
@@ -123,6 +129,10 @@ function App() {
   const [tokenDraft, setTokenDraft] = useState('');
   const [createFileOpen, setCreateFileOpen] = useState(false);
   const [createFolderOpen, setCreateFolderOpen] = useState(false);
+  const [createFileError, setCreateFileError] = useState('');
+  const [favoriteToRename, setFavoriteToRename] = useState<Favorite | null>(null);
+  const [favoriteLabelDraft, setFavoriteLabelDraft] = useState('');
+  const [renamingFavorite, setRenamingFavorite] = useState(false);
   const [newName, setNewName] = useState('');
   const [fileKind, setFileKind] = useState<NewFileKind>('text');
   const [fileContent, setFileContent] = useState('');
@@ -139,7 +149,7 @@ function App() {
   }, []);
 
   const loadFavorites = useCallback(async () => {
-    const data = await request<{ favorites: string[] }>('/api/favorites');
+    const data = await request<{ favorites: Favorite[] }>('/api/favorites');
     setFavorites(data.favorites);
   }, []);
 
@@ -232,7 +242,7 @@ function App() {
   const toggleFavorite = async (entry: FileEntry) => {
     if (!entry.is_dir) return;
     try {
-      if (favorites.includes(entry.path)) {
+      if (favorites.some((favorite) => favorite.path === entry.path)) {
         await request(`/api/favorites?path=${encodeURIComponent(entry.path)}`, { method: 'DELETE' });
       } else {
         await request('/api/favorites', {
@@ -241,20 +251,40 @@ function App() {
         });
       }
       await loadFavorites();
-      notify(favorites.includes(entry.path) ? 'Removed from Favorites' : 'Added to Favorites');
+      notify(favorites.some((favorite) => favorite.path === entry.path) ? 'Removed from Favorites' : 'Added to Favorites');
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Could not update Favorites.');
     }
   };
 
   const addCurrentFavorite = async () => {
-    if (!path || favorites.includes(path)) return;
+    if (!path || favorites.some((favorite) => favorite.path === path)) return;
     try {
       await request('/api/favorites', { method: 'POST', body: JSON.stringify({ path }) });
       await loadFavorites();
       notify('Added to Favorites');
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Could not update Favorites.');
+    }
+  };
+
+  const renameFavorite = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!favoriteToRename) return;
+    setRenamingFavorite(true);
+    setError('');
+    try {
+      await request('/api/favorites', {
+        method: 'PATCH',
+        body: JSON.stringify({ path: favoriteToRename.path, label: favoriteLabelDraft }),
+      });
+      await loadFavorites();
+      setFavoriteToRename(null);
+      notify('Favorite renamed');
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Could not rename Favorite.');
+    } finally {
+      setRenamingFavorite(false);
     }
   };
 
@@ -347,6 +377,7 @@ function App() {
     setFileKind('text');
     setFileContent('');
     setImageContent(null);
+    setCreateFileError('');
     setNewName('untitled.txt');
     setCreateFileOpen(true);
   };
@@ -413,6 +444,7 @@ function App() {
 
   const createFile = async (event: FormEvent) => {
     event.preventDefault();
+    setCreateFileError('');
     const kind = fileKinds.find((item) => item.id === fileKind)!;
     const baseName = newName.trim() || `untitled${kind.extension}`;
     const name = baseName.toLowerCase().endsWith(kind.extension) ? baseName : `${baseName}${kind.extension}`;
@@ -432,7 +464,7 @@ function App() {
       notify(`${name} created`);
       await loadDirectory(path);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not create file.');
+      setCreateFileError(reason instanceof Error ? reason.message : 'Could not create file.');
     } finally {
       setSaving(false);
     }
@@ -506,16 +538,24 @@ function App() {
           </button>
           <div className="sidebar-section-heading">
             <span>Favorites</span>
-            <button className="mini-icon-button" title={path ? 'Add current folder to Favorites' : 'Home is already the root'} disabled={!path || favorites.includes(path)} onClick={() => void addCurrentFavorite()}>
+            <button className="mini-icon-button" title={path ? 'Add current folder to Favorites' : 'Home is already the root'} disabled={!path || favorites.some((favorite) => favorite.path === path)} onClick={() => void addCurrentFavorite()}>
               <Plus size={15} />
             </button>
           </div>
           <div className="favorite-list">
             {favorites.length ? favorites.map((favorite) => (
-              <button key={favorite} aria-label={`Favorite ${favorite.split('/').filter(Boolean).at(-1) ?? 'Home'}`} className={`side-link favorite-link ${favorite === path ? 'active' : ''}`} title={favorite || 'Home'} onClick={() => navigate(favorite)}>
-                <Star size={15} fill="currentColor" /><span>{favorite.split('/').filter(Boolean).at(-1) ?? 'Home'}</span>
-                <small>{favorite || '/'}</small>
-              </button>
+              <div key={favorite.path} className="favorite-item">
+                <button aria-label={`Favorite ${favoriteName(favorite)}`} className={`side-link favorite-link ${favorite.path === path ? 'active' : ''}`} title={favorite.path || 'Home'} onClick={() => navigate(favorite.path)}>
+                  <Star size={15} fill="currentColor" /><span>{favoriteName(favorite)}</span>
+                  <small>{favorite.path || '/'}</small>
+                </button>
+                <button type="button" className="favorite-rename-button" title={`Rename ${favoriteName(favorite)}`} aria-label={`Rename Favorite ${favoriteName(favorite)}`} onClick={() => {
+                  setFavoriteToRename(favorite);
+                  setFavoriteLabelDraft(favoriteName(favorite));
+                }}>
+                  <Pencil size={13} />
+                </button>
+              </div>
             )) : <p className="empty-favorites">Folders you star will appear here.</p>}
           </div>
           <div className="sidebar-bottom">
@@ -571,8 +611,8 @@ function App() {
               {selectedEntry && <button className="toolbar-button" onClick={() => void copyPath(selectedEntry)}><Copy size={16} /><span>Copy path</span></button>}
               {selectedEntry && !selectedEntry.is_dir && <button className="toolbar-button" onClick={() => void downloadSelected()}><Download size={16} /><span>Download</span></button>}
               {selectedEntry && <button className="toolbar-button danger" disabled={deleting} onClick={() => void deleteSelected()}><Trash2 size={16} /><span>{deleting ? 'Deleting…' : 'Delete'}</span></button>}
-              <button className={`toolbar-button ${selectedEntry?.is_dir && favorites.includes(selectedEntry.path) ? 'selected-tool' : ''}`} disabled={!selectedEntry?.is_dir} onClick={() => selectedEntry && void toggleFavorite(selectedEntry)}>
-                <Star size={16} fill={selectedEntry?.is_dir && favorites.includes(selectedEntry.path) ? 'currentColor' : 'none'} /><span>Favorite</span>
+              <button className={`toolbar-button ${selectedEntry?.is_dir && favorites.some((favorite) => favorite.path === selectedEntry.path) ? 'selected-tool' : ''}`} disabled={!selectedEntry?.is_dir} onClick={() => selectedEntry && void toggleFavorite(selectedEntry)}>
+                <Star size={16} fill={selectedEntry?.is_dir && favorites.some((favorite) => favorite.path === selectedEntry.path) ? 'currentColor' : 'none'} /><span>Favorite</span>
               </button>
               <span className="toolbar-divider" />
               <div className="view-switch" aria-label="Choose view">
@@ -622,7 +662,7 @@ function App() {
                 <tbody>
                   {visibleEntries.map((entry) => (
                     <tr key={entry.path} className={selected === entry.path ? 'selected-row' : ''} tabIndex={0} onClick={() => setSelected(entry.path)} onDoubleClick={() => entry.is_dir && navigate(entry.path)} onKeyDown={(event) => onEntryKeyDown(event, entry)}>
-                      <td><div className="name-cell"><FileIcon entry={entry} /><span>{entry.name}</span>{entry.is_dir && favorites.includes(entry.path) && <Star className="favorite-star" size={13} fill="currentColor" />}</div></td>
+                      <td><div className="name-cell"><FileIcon entry={entry} /><span>{entry.name}</span>{entry.is_dir && favorites.some((favorite) => favorite.path === entry.path) && <Star className="favorite-star" size={13} fill="currentColor" />}</div></td>
                       <td className="muted-cell">{formatDate(entry.modified)}</td>
                       <td className="muted-cell">{kindFor(entry)}</td>
                       <td className="size-cell">{entry.is_dir ? '—' : formatSize(entry.size)}</td>
@@ -634,7 +674,7 @@ function App() {
               <div className="file-grid">
                 {visibleEntries.map((entry) => (
                   <button key={entry.path} className={`grid-card ${selected === entry.path ? 'selected-card' : ''}`} onClick={() => setSelected(entry.path)} onDoubleClick={() => entry.is_dir && navigate(entry.path)}>
-                    <div className="grid-card-top"><FileIcon entry={entry} large />{entry.is_dir && favorites.includes(entry.path) && <Star className="favorite-star" size={14} fill="currentColor" />}</div>
+                    <div className="grid-card-top"><FileIcon entry={entry} large />{entry.is_dir && favorites.some((favorite) => favorite.path === entry.path) && <Star className="favorite-star" size={14} fill="currentColor" />}</div>
                     <strong title={entry.name}>{entry.name}</strong>
                     <span>{entry.is_dir ? 'Folder' : formatSize(entry.size)}</span>
                   </button>
@@ -673,7 +713,8 @@ function App() {
               </label>
             )}
             <button type="button" className="clipboard-button" onClick={() => void readClipboard()}><Clipboard size={16} /> Paste from clipboard</button>
-            <div className="modal-actions"><button type="button" className="toolbar-button" onClick={() => setCreateFileOpen(false)}>Cancel</button><button className="toolbar-button primary" disabled={saving || (fileKind === 'png' && !imageContent)}>{saving ? <LoaderCircle className="spin" size={16} /> : <Check size={16} />} Create file</button></div>
+            {createFileError && <div className="error-banner" role="alert">{createFileError}</div>}
+            <div className="modal-actions"><button type="button" className="toolbar-button" onClick={() => setCreateFileOpen(false)}>Cancel</button><button type="submit" className="toolbar-button primary" disabled={saving || (fileKind === 'png' && !imageContent)}>{saving ? <LoaderCircle className="spin" size={16} /> : <Check size={16} />} Create file</button></div>
           </form>
         </div>
       )}
@@ -684,6 +725,16 @@ function App() {
             <div className="modal-heading"><div className="modal-icon"><FolderPlus size={19} /></div><div><h2>Create a folder</h2><p>Choose a name for your new folder.</p></div><button type="button" className="icon-button" onClick={() => setCreateFolderOpen(false)}><X size={18} /></button></div>
             <label className="field-label">Folder name<input required autoFocus value={newName} onChange={(event) => setNewName(event.target.value)} placeholder="New folder" /></label>
             <div className="modal-actions"><button type="button" className="toolbar-button" onClick={() => setCreateFolderOpen(false)}>Cancel</button><button className="toolbar-button primary" disabled={saving}>{saving ? <LoaderCircle className="spin" size={16} /> : <FolderPlus size={16} />} Create folder</button></div>
+          </form>
+        </div>
+      )}
+
+      {favoriteToRename && (
+        <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setFavoriteToRename(null); }}>
+          <form className="modal-card compact-modal" onSubmit={(event) => void renameFavorite(event)}>
+            <div className="modal-heading"><div className="modal-icon"><Pencil size={19} /></div><div><h2>Rename Favorite</h2><p>Change its label without renaming the folder.</p></div><button type="button" className="icon-button" onClick={() => setFavoriteToRename(null)}><X size={18} /></button></div>
+            <label className="field-label">Favorite label<input required autoFocus maxLength={255} value={favoriteLabelDraft} onChange={(event) => setFavoriteLabelDraft(event.target.value)} /></label>
+            <div className="modal-actions"><button type="button" className="toolbar-button" onClick={() => setFavoriteToRename(null)}>Cancel</button><button className="toolbar-button primary" disabled={renamingFavorite || !favoriteLabelDraft.trim()}>{renamingFavorite ? <LoaderCircle className="spin" size={16} /> : <Check size={16} />} Save label</button></div>
           </form>
         </div>
       )}

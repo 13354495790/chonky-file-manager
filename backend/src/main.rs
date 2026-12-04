@@ -26,7 +26,7 @@ struct AppState {
     root: Arc<PathBuf>,
     token: Arc<str>,
     favorites_file: Arc<PathBuf>,
-    favorites: Arc<Mutex<Vec<String>>>,
+    favorites: Arc<Mutex<Vec<Favorite>>>,
 }
 
 #[derive(Debug)]
@@ -104,9 +104,29 @@ struct CreateDirectoryRequest {
     name: String,
 }
 
+#[derive(Clone, Deserialize, Serialize)]
+struct Favorite {
+    path: String,
+    #[serde(default)]
+    label: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum StoredFavorites {
+    Entries(Vec<Favorite>),
+    Paths(Vec<String>),
+}
+
 #[derive(Deserialize)]
 struct FavoriteRequest {
     path: String,
+}
+
+#[derive(Deserialize)]
+struct RenameFavoriteRequest {
+    path: String,
+    label: String,
 }
 
 fn authorize(headers: &HeaderMap, token: &str) -> Result<(), ApiError> {
@@ -509,8 +529,11 @@ async fn add_favorite(
         .favorites
         .lock()
         .map_err(|_| ApiError::internal("Favorites are temporarily unavailable."))?;
-    if !favorites.contains(&normalized) {
-        favorites.push(normalized);
+    if !favorites.iter().any(|favorite| favorite.path == normalized) {
+        favorites.push(Favorite {
+            path: normalized,
+            label: None,
+        });
         persist_favorites(&state.favorites_file, &favorites)?;
     }
     Ok(StatusCode::NO_CONTENT)
@@ -527,12 +550,41 @@ async fn remove_favorite(
         .favorites
         .lock()
         .map_err(|_| ApiError::internal("Favorites are temporarily unavailable."))?;
-    favorites.retain(|favorite| favorite != &requested);
+    favorites.retain(|favorite| favorite.path != requested);
     persist_favorites(&state.favorites_file, &favorites)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
-fn persist_favorites(path: &Path, favorites: &[String]) -> Result<(), ApiError> {
+async fn rename_favorite(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(request): Json<RenameFavoriteRequest>,
+) -> Result<StatusCode, ApiError> {
+    authorize(&headers, &state.token)?;
+    let requested = relative_text(&safe_relative(&request.path)?);
+    let label = request.label.trim();
+    if label.is_empty() || label.chars().count() > 255 {
+        return Err(ApiError::bad_request(
+            "Favorite label must contain between 1 and 255 characters.",
+        ));
+    }
+
+    let mut favorites = state
+        .favorites
+        .lock()
+        .map_err(|_| ApiError::internal("Favorites are temporarily unavailable."))?;
+    let mut updated = favorites.clone();
+    let favorite = updated
+        .iter_mut()
+        .find(|favorite| favorite.path == requested)
+        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "Favorite does not exist."))?;
+    favorite.label = Some(label.to_owned());
+    persist_favorites(&state.favorites_file, &updated)?;
+    *favorites = updated;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+fn persist_favorites(path: &Path, favorites: &[Favorite]) -> Result<(), ApiError> {
     let data = serde_json::to_vec(favorites)
         .map_err(|_| ApiError::internal("Could not serialize Favorites."))?;
     let temporary_path = path.with_extension("tmp");
@@ -572,11 +624,17 @@ fn build_state() -> Result<(AppState, String), String> {
         .map_err(|error| format!("Could not create Favorites data directory: {error}"))?;
     let favorites_file = data_dir.join("favorites.json");
     let favorites = if favorites_file.exists() {
-        serde_json::from_slice::<Vec<String>>(
-            &fs::read(&favorites_file)
-                .map_err(|error| format!("Could not read Favorites: {error}"))?,
-        )
-        .map_err(|error| format!("Favorites data is invalid: {error}"))?
+        let contents = fs::read(&favorites_file)
+            .map_err(|error| format!("Could not read Favorites: {error}"))?;
+        match serde_json::from_slice::<StoredFavorites>(&contents)
+            .map_err(|error| format!("Favorites data is invalid: {error}"))?
+        {
+            StoredFavorites::Entries(favorites) => favorites,
+            StoredFavorites::Paths(paths) => paths
+                .into_iter()
+                .map(|path| Favorite { path, label: None })
+                .collect(),
+        }
     } else {
         Vec::new()
     };
@@ -621,7 +679,8 @@ async fn main() {
             "/api/favorites",
             get(get_favorites)
                 .post(add_favorite)
-                .delete(remove_favorite),
+                .delete(remove_favorite)
+                .patch(rename_favorite),
         )
         .layer(DefaultBodyLimit::max(MAX_UPLOAD_BYTES))
         .with_state(state);
@@ -653,6 +712,62 @@ mod tests {
         }
         assert!(valid_name("meeting notes.md").is_ok());
         assert!(valid_name("文件.yaml").is_ok());
+    }
+
+    #[test]
+    fn loads_legacy_favorites_and_labeled_favorites() {
+        let legacy: StoredFavorites = serde_json::from_str(r#"["notes","projects"]"#).unwrap();
+        let StoredFavorites::Paths(legacy) = legacy else {
+            panic!("expected legacy favorite paths");
+        };
+        assert_eq!(legacy, ["notes", "projects"]);
+
+        let labeled: StoredFavorites =
+            serde_json::from_str(r#"[{"path":"notes","label":"Work notes"}]"#).unwrap();
+        let StoredFavorites::Entries(labeled) = labeled else {
+            panic!("expected labeled favorites");
+        };
+        assert_eq!(labeled[0].path, "notes");
+        assert_eq!(labeled[0].label.as_deref(), Some("Work notes"));
+    }
+
+    #[tokio::test]
+    async fn renames_favorite_labels_without_changing_their_paths() {
+        let scratch = env::temp_dir().join(format!(
+            "remote-files-favorite-rename-test-{}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&scratch).unwrap();
+        let favorites_file = scratch.join("favorites.json");
+        let state = AppState {
+            root: Arc::new(scratch.clone()),
+            token: Arc::from("test-token"),
+            favorites_file: Arc::new(favorites_file.clone()),
+            favorites: Arc::new(Mutex::new(vec![Favorite {
+                path: "notes".to_owned(),
+                label: None,
+            }])),
+        };
+        let mut headers = HeaderMap::new();
+        headers.insert(header::AUTHORIZATION, "Bearer test-token".parse().unwrap());
+
+        let status = rename_favorite(
+            State(state.clone()),
+            headers,
+            Json(RenameFavoriteRequest {
+                path: "notes".to_owned(),
+                label: "Work notes".to_owned(),
+            }),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        let saved: Vec<Favorite> =
+            serde_json::from_slice(&fs::read(favorites_file).unwrap()).unwrap();
+        assert_eq!(saved[0].path, "notes");
+        assert_eq!(saved[0].label.as_deref(), Some("Work notes"));
+        fs::remove_dir_all(scratch).unwrap();
     }
 
     #[test]

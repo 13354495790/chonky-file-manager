@@ -51,9 +51,13 @@ button { color: inherit; }
 .mini-icon-button:hover:not(:disabled) { background: #eceef6; color: #5868d9; }
 .mini-icon-button:disabled { opacity: .35; cursor: default; }
 .favorite-list { display: grid; gap: 2px; }
+.favorite-item { min-width: 0; display: flex; align-items: center; gap: 2px; }
 .favorite-link { min-height: 43px; gap: 9px; position: relative; padding-right: 8px; }
+.favorite-link { min-width: 0; flex: 1; }
 .favorite-link > svg { color: #e9aa4f; }
 .favorite-link small { max-width: 88px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; margin-left: auto; font-size: 10px; color: #a5adba; }
+.favorite-rename-button { width: 26px; height: 28px; flex: 0 0 auto; display: grid; place-items: center; padding: 0; border: 0; border-radius: 5px; background: transparent; color: #8993a6; cursor: pointer; }
+.favorite-rename-button:hover { background: #eceef6; color: #5868d9; }
 .empty-favorites { margin: 5px 12px; max-width: 174px; color: #a1a9b7; font-size: 11px; line-height: 1.55; }
 .sidebar-bottom { position: absolute; left: 23px; bottom: 21px; }
 .status-indicator { display: flex; align-items: center; gap: 7px; color: #707c90; font-size: 11px; }
@@ -209,10 +213,13 @@ button { color: inherit; }
   .brand { min-width: unset; }
   .topbar-right { min-width: unset; }
   .profile-button { display: none; }
-  .sidebar { width: 58px; flex-basis: 58px; padding: 21px 8px; }
+  .sidebar { width: 72px; flex-basis: 72px; padding: 21px 8px; }
   .sidebar-label, .side-link span, .favorite-link small, .sidebar-section-heading > span, .empty-favorites, .sidebar-bottom, .side-link:not(.active) span { display: none; }
   .side-link { justify-content: center; padding: 0; }
   .favorite-link { display: flex; }
+  .favorite-item { justify-content: center; }
+  .favorite-link { width: 26px; flex: 0 0 26px; padding: 0; }
+  .favorite-rename-button { width: 26px; }
   .favorite-link small { display: none; }
   .sidebar-section-heading { justify-content: center; padding: 18px 0 8px; }
   .mini-icon-button { display: none; }

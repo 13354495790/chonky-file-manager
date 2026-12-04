@@ -7,32 +7,34 @@ Remote Files is a standalone React frontend and Rust API.
 - Browse folders under a configured root; switch between list and grid layouts, search, sort, and navigate breadcrumbs.
 - Create text, Markdown, YAML, JSON, or PNG files from typed or pasted clipboard content.
 - Upload one or more files with the picker or by dropping them into the file list.
-- Delete individual files and empty folders, copy an item's absolute path, download files, and persist Favorite folders.
+- Delete individual files and empty folders, copy an item's absolute path, download files, and persist Favorites with custom labels.
 - Require a bearer token for all filesystem operations and reject paths outside the configured root.
 
-## Run on Ubuntu 22.04
+## Deploy with Docker
 
-Install Node.js 20+ and Rust (stable), then configure the API. Choose a long random token and a root folder the service account is allowed to manage:
+Install Docker Engine with the Compose v2 plugin, then run:
+
+```bash
+./run.sh
+```
+
+The script creates a private `.env` with a random access token, builds both containers, and starts the app at `http://localhost:8080`. The default file root is `./files`; Favorites are stored separately in `.remote-file-manager-data`. Keep the printed token private. Set `FILE_MANAGER_HOST_ROOT` or `FILE_MANAGER_PORT` before running to use a different host folder or local port. Stop the foreground deployment with Ctrl+C; run `docker compose up -d --build` to start it in the background after the initial setup.
+
+Pushing a `v*` tag publishes versioned backend and frontend images to GitHub Container Registry through `.github/workflows/deploy.yml`. For a fork, set `IMAGE_NAMESPACE=ghcr.io/owner/repository` in `.env` to select its published images.
+
+## Run from source
+
+Install Node.js 20+ and Rust (stable), configure the API, then start it:
 
 ```bash
 cd backend
 export FILE_MANAGER_ROOT="$HOME"
 export FILE_MANAGER_TOKEN="$(openssl rand -hex 32)"
-printf 'Remote Files token: %s\n' "$FILE_MANAGER_TOKEN"
-# The API binds to 127.0.0.1:8080 by default.
 cargo run --release
 ```
 
-In another terminal:
+In another terminal, run `cd frontend && npm install && npm run dev -- --host 127.0.0.1`, open the Vite URL, and enter the token. The API binds to `127.0.0.1:8181` by default; `FILE_MANAGER_DATA_DIR` selects where Favorites are persisted.
 
-```bash
-cd frontend
-npm install
-npm run dev -- --host 127.0.0.1
-```
-
-Open the Vite URL and enter the token printed by the server setup command. For remote development, tunnel the Vite port with `ssh -L 5173:127.0.0.1:5173 user@your-ubuntu-host` and open `http://127.0.0.1:5173`. The token stays in the current browser tab's session storage. `FILE_MANAGER_DATA_DIR` can select another directory for persisted Favorites. For production, build the frontend with `npm run build` and serve `frontend/dist` behind a TLS-enabled reverse proxy that forwards `/api` to the Rust service. Set `FILE_MANAGER_BIND` as needed for that deployment.
-
-The API defaults to `127.0.0.1:8080`; access it remotely through an SSH tunnel or VPN, or put it behind an authenticated TLS reverse proxy. Do not expose the API or Vite development server directly to the public internet. The token is an application-level bearer secret, not a substitute for HTTPS. The file root is the only area visible to the API; symlinks are omitted from listings and resolved paths are checked against the canonical root. Upload and clipboard-created files are limited to 100 MiB.
+The Docker deployment binds the web interface to localhost. For remote access, use an SSH tunnel or VPN, or place it behind a TLS-enabled reverse proxy. Do not expose the API or Vite development server directly to the public internet. The token is an application-level bearer secret, not a substitute for HTTPS. The configured file root is the only area visible to the API; symlinks are omitted from listings and resolved paths are checked against the canonical root. Upload and clipboard-created files are limited to 100 MiB.
 
 > AI生成

@@ -1,0 +1,25 @@
+services:
+  backend:
+    image: ${IMAGE_NAMESPACE:-ghcr.io/13354495790/chonky-file-manager}-backend
+    build:
+      context: ./backend
+    user: "${FILE_MANAGER_UID:-1000}:${FILE_MANAGER_GID:-1000}"
+    environment:
+      FILE_MANAGER_ROOT: /files
+      FILE_MANAGER_DATA_DIR: /data
+      FILE_MANAGER_TOKEN: ${FILE_MANAGER_TOKEN:?Run ./run.sh to create a token}
+      FILE_MANAGER_BIND: 0.0.0.0:8181
+    volumes:
+      - ${FILE_MANAGER_HOST_ROOT:-./files}:/files
+      - ./.remote-file-manager-data:/data
+    restart: unless-stopped
+
+  frontend:
+    image: ${IMAGE_NAMESPACE:-ghcr.io/13354495790/chonky-file-manager}-frontend
+    build:
+      context: ./frontend
+    depends_on:
+      - backend
+    ports:
+      - "127.0.0.1:${FILE_MANAGER_PORT:-8080}:80"
+    restart: unless-stopped
