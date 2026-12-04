@@ -580,7 +580,7 @@ fn build_state() -> Result<(AppState, String), String> {
     } else {
         Vec::new()
     };
-    let bind = env::var("FILE_MANAGER_BIND").unwrap_or_else(|_| "127.0.0.1:8080".to_owned());
+    let bind = env::var("FILE_MANAGER_BIND").unwrap_or_else(|_| "127.0.0.1:8181".to_owned());
     Ok((
         AppState {
             root: Arc::new(root),
