@@ -7,7 +7,7 @@ Remote Files is a standalone React frontend and Rust API.
 - Browse folders under a configured root; switch between list and grid layouts, search, sort, and navigate breadcrumbs.
 - Create text, Markdown, YAML, JSON, or PNG files from typed or pasted clipboard content.
 - Upload one or more files with the picker or by dropping them into the file list.
-- Copy an item's absolute path, download files, and persist Favorite folders.
+- Delete individual files and empty folders, copy an item's absolute path, download files, and persist Favorite folders.
 - Require a bearer token for all filesystem operations and reject paths outside the configured root.
 
 ## Run on Ubuntu 22.04

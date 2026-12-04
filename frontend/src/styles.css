@@ -94,6 +94,9 @@ button { color: inherit; }
 .toolbar-button.primary:hover:not(:disabled) { background: #5868dc; border-color: #5868dc; }
 .toolbar-button.selected-tool { color: #6574e1; border-color: #d7dbff; background: #f6f6ff; }
 .toolbar-button.selected-tool svg { color: #6977e2; }
+.toolbar-button.danger { color: #b64b4b; border-color: #f0dada; }
+.toolbar-button.danger svg { color: #c15a5a; }
+.toolbar-button.danger:hover:not(:disabled) { background: #fff6f5; border-color: #e9c7c4; }
 .toolbar-divider { width: 1px; height: 24px; background: #e5e8ee; margin: 0 4px; }
 .view-switch { height: 32px; padding: 3px; display: flex; gap: 2px; border: 1px solid #e7eaf0; border-radius: 7px; background: #fff; }
 .view-switch button { width: 28px; display: grid; place-items: center; border: 0; border-radius: 4px; background: transparent; color: #99a2b1; cursor: pointer; }
