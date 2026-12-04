@@ -29,6 +29,7 @@ import {
   Search,
   ShieldCheck,
   Star,
+  Trash2,
   Upload,
   X,
 } from 'lucide-react';
@@ -127,6 +128,7 @@ function App() {
   const [fileContent, setFileContent] = useState('');
   const [imageContent, setImageContent] = useState<Blob | null>(null);
   const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [pathEditing, setPathEditing] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const dropDepth = useRef(0);
@@ -267,6 +269,31 @@ function App() {
       window.setTimeout(() => URL.revokeObjectURL(link.href), 1000);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Download failed.');
+    }
+  };
+
+  const deleteSelected = async () => {
+    if (!selectedEntry) return;
+    const itemType = selectedEntry.is_dir ? 'folder' : 'file';
+    const details = selectedEntry.is_dir
+      ? ' Only empty folders can be deleted.'
+      : '';
+    if (!window.confirm(`Delete ${itemType} "${selectedEntry.name}"? This cannot be undone.${details}`)) {
+      return;
+    }
+
+    setDeleting(true);
+    setError('');
+    try {
+      await request(`/api/files?path=${encodeURIComponent(selectedEntry.path)}`, {
+        method: 'DELETE',
+      });
+      notify(`${selectedEntry.name} deleted`);
+      await loadDirectory(path);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : `Could not delete the ${itemType}.`);
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -543,6 +570,7 @@ function App() {
             <div className="toolbar-group toolbar-right">
               {selectedEntry && <button className="toolbar-button" onClick={() => void copyPath(selectedEntry)}><Copy size={16} /><span>Copy path</span></button>}
               {selectedEntry && !selectedEntry.is_dir && <button className="toolbar-button" onClick={() => void downloadSelected()}><Download size={16} /><span>Download</span></button>}
+              {selectedEntry && <button className="toolbar-button danger" disabled={deleting} onClick={() => void deleteSelected()}><Trash2 size={16} /><span>{deleting ? 'Deleting…' : 'Delete'}</span></button>}
               <button className={`toolbar-button ${selectedEntry?.is_dir && favorites.includes(selectedEntry.path) ? 'selected-tool' : ''}`} disabled={!selectedEntry?.is_dir} onClick={() => selectedEntry && void toggleFavorite(selectedEntry)}>
                 <Star size={16} fill={selectedEntry?.is_dir && favorites.includes(selectedEntry.path) ? 'currentColor' : 'none'} /><span>Favorite</span>
               </button>

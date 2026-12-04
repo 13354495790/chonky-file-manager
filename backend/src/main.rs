@@ -182,6 +182,46 @@ fn resolve_directory(root: &Path, relative: &str) -> Result<PathBuf, ApiError> {
     Ok(path)
 }
 
+fn delete_entry(root: &Path, relative: &str) -> Result<(), ApiError> {
+    let path = resolve_existing(root, relative)?;
+    if path.as_path() == root {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "The configured root directory cannot be deleted.",
+        ));
+    }
+
+    let metadata = fs::metadata(&path)
+        .map_err(|_| ApiError::new(StatusCode::NOT_FOUND, "Path does not exist."))?;
+    if metadata.is_dir() {
+        fs::remove_dir(&path).map_err(|error| {
+            if error.kind() == std::io::ErrorKind::DirectoryNotEmpty {
+                ApiError::new(
+                    StatusCode::CONFLICT,
+                    "Only empty directories can be deleted.",
+                )
+            } else if error.kind() == std::io::ErrorKind::NotFound {
+                ApiError::new(StatusCode::NOT_FOUND, "Path does not exist.")
+            } else {
+                ApiError::bad_request("Could not delete the directory.")
+            }
+        })?;
+    } else if metadata.is_file() {
+        fs::remove_file(&path).map_err(|error| {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                ApiError::new(StatusCode::NOT_FOUND, "Path does not exist.")
+            } else {
+                ApiError::bad_request("Could not delete the file.")
+            }
+        })?;
+    } else {
+        return Err(ApiError::bad_request(
+            "Only files and empty directories can be deleted.",
+        ));
+    }
+    Ok(())
+}
+
 fn child_path(root: &Path, parent: &str, name: &str) -> Result<(PathBuf, String), ApiError> {
     valid_name(name)?;
     let parent_relative = safe_relative(parent)?;
@@ -428,6 +468,16 @@ async fn download_file(
         .into_response())
 }
 
+async fn delete_file(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<PathQuery>,
+) -> Result<StatusCode, ApiError> {
+    authorize(&headers, &state.token)?;
+    delete_entry(&state.root, &query.path)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 async fn get_favorites(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -560,7 +610,10 @@ async fn main() {
     );
     let app = Router::new()
         .route("/api/health", get(health))
-        .route("/api/files", get(list_files).post(create_file))
+        .route(
+            "/api/files",
+            get(list_files).post(create_file).delete(delete_file),
+        )
         .route("/api/directories", post(create_directory))
         .route("/api/uploads", post(upload_files))
         .route("/api/download", get(download_file))
@@ -614,6 +667,31 @@ mod tests {
         std::os::unix::fs::symlink(&outside, root.join("escape")).unwrap();
         #[cfg(unix)]
         assert!(resolve_existing(&root, "escape/secret.txt").is_err());
+        fs::remove_dir_all(scratch).unwrap();
+    }
+
+    #[test]
+    fn deletes_files_and_only_empty_directories_without_deleting_the_root() {
+        let scratch =
+            env::temp_dir().join(format!("remote-files-delete-test-{}", std::process::id()));
+        let root = scratch.join("root");
+        fs::create_dir_all(root.join("empty")).unwrap();
+        fs::create_dir_all(root.join("non-empty")).unwrap();
+        fs::write(root.join("file.txt"), "contents").unwrap();
+        fs::write(root.join("non-empty/child.txt"), "contents").unwrap();
+        let root = fs::canonicalize(root).unwrap();
+
+        assert!(delete_entry(&root, "").is_err());
+        assert_eq!(
+            delete_entry(&root, "non-empty").unwrap_err().status,
+            StatusCode::CONFLICT
+        );
+        assert!(root.join("non-empty/child.txt").exists());
+        delete_entry(&root, "file.txt").unwrap();
+        delete_entry(&root, "empty").unwrap();
+        assert!(!root.join("file.txt").exists());
+        assert!(!root.join("empty").exists());
+        assert!(root.is_dir());
         fs::remove_dir_all(scratch).unwrap();
     }
 }
